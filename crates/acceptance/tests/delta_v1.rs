@@ -10,6 +10,7 @@
 //! The wire assertions follow the docs-factory Delta API semantics script
 //! (protocol negotiation, error shapes, staging, etag conflicts).
 
+use futures::StreamExt;
 use reqwest::StatusCode;
 use rstest::rstest;
 use serde_json::{Value, json};
@@ -17,6 +18,7 @@ use unitycatalog_acceptance::JourneyContext;
 use unitycatalog_acceptance::checks::managed_delta::create_commit_read;
 use unitycatalog_acceptance::conformance::{Target, extended_checks, run};
 use unitycatalog_acceptance::server::TestServer;
+use unitycatalog_common::credentials::v1::{AwsIamRoleConfig, Purpose};
 
 const CATALOG: &str = "unity";
 const SCHEMA: &str = "default";
@@ -290,6 +292,68 @@ async fn unknown_tables_are_not_found() {
     let (status, body) = get(&server, &table_path("missing")).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(error_type(&body), "NoSuchTableException", "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn external_create_in_a_missing_schema_is_refused() {
+    let (server, ctx) = server().await;
+    // An external location covering the table's location, so the create gets
+    // past the containment check and reaches the schema lookup.
+    let ext_root = format!("{}external", server.storage_root());
+    ctx.client()
+        .create_credential("ext_cred", Purpose::Storage)
+        .with_aws_iam_role(AwsIamRoleConfig {
+            role_arn: "arn:aws:iam::123456789012:role/test".to_string(),
+            ..Default::default()
+        })
+        .await
+        .expect("create credential");
+    ctx.client()
+        .create_external_location("ext_loc", &ext_root, "ext_cred")
+        .await
+        .expect("create external location");
+
+    let ghost = "ghost";
+    let tables_path = format!("/catalogs/{CATALOG}/schemas/{ghost}/tables");
+    let create = json!({
+        "name": "orphan",
+        "location": format!("{ext_root}/orphan"),
+        "table-type": "EXTERNAL",
+        "columns": { "type": "struct", "fields": [
+            { "name": "id", "type": "long", "nullable": true, "metadata": {} }
+        ] },
+        "protocol": { "min-reader-version": 1, "min-writer-version": 2 },
+        "properties": {},
+        "last-commit-timestamp-ms": 0,
+    });
+    let (status, body) = post(&server, &tables_path, &create).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    // TODO(#392): `NoSuchSchemaException`.
+    assert_eq!(error_type(&body), "NotFoundException", "{body}");
+
+    // Nothing was stored: the table doesn't load ...
+    let (status, body) = get(&server, &format!("{tables_path}/orphan")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(error_type(&body), "NoSuchTableException", "{body}");
+
+    // ... and once the schema exists it lists no table, and the same create
+    // (same location, so no orphan holds it) succeeds.
+    ctx.client()
+        .create_schema(ghost, CATALOG)
+        .await
+        .expect("create schema");
+    let tables = ctx
+        .client()
+        .list_tables(CATALOG, ghost)
+        .into_stream()
+        .collect::<Vec<_>>()
+        .await
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("list tables");
+    assert!(tables.is_empty(), "orphan table stored: {tables:?}");
+    let (status, body) = post(&server, &tables_path, &create).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 /// The conformance battery `integration_oss_rust` runs in CI, here in-process,
