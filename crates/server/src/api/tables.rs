@@ -2,8 +2,8 @@ use itertools::Itertools;
 
 use unitycatalog_common::metric_view::{MetricView, dependencies as metric_view_dependencies};
 use unitycatalog_common::models::ObjectLabel;
-use unitycatalog_common::models::ResourceName;
 use unitycatalog_common::models::tables::v1::*;
+use unitycatalog_common::models::{ResourceIdent, ResourceName};
 
 use super::{RequestContext, RequestResource};
 use crate::policy::Authorizable;
@@ -81,6 +81,19 @@ impl TableHandler<RequestContext> for ServerHandler<RequestContext> {
         tracing::Span::current().record("resource_name", &request.name);
         self.check_required(&request, &context).await?;
         let securable = request.securable();
+
+        // The parent schema must exist before anything is validated or stored,
+        // else the table is persisted as an orphan (#393). A missing schema
+        // surfaces as the store's not-found error (404 `RESOURCE_NOT_FOUND`).
+        // TODO(#392): answer `SCHEMA_DOES_NOT_EXIST` like the reference server;
+        // that needs a new `SchemaDoesNotExist` variant in olai-uc-handlers'
+        // `Error` (a breaking `feat(handlers)!` change).
+        self.get(&ResourceIdent::schema(ResourceName::new([
+            &request.catalog_name,
+            &request.schema_name,
+        ])))
+        .await?;
+
         let info = if request.table_type == TableType::External {
             // External table: a metadata-only registration over data that already
             // exists at `storage_location`. Per the Unity Catalog / Databricks
@@ -224,6 +237,8 @@ mod tests {
     use unitycatalog_common::models::external_locations::v1::CreateExternalLocationRequest;
     use unitycatalog_common::services::encryption::{EnvelopeEncryptor, LocalKeyProvider};
 
+    use unitycatalog_common::models::schemas::v1::Schema;
+
     use super::*;
     use crate::api::{CredentialHandler, ExternalLocationHandler};
     use crate::memory::InMemoryResourceStore;
@@ -242,11 +257,24 @@ mod tests {
         RequestContext::anonymous()
     }
 
+    /// Store the parent schema `catalog.name` directly, bypassing
+    /// `create_schema`'s parent-catalog lookup and storage-root handling.
+    async fn seed_schema(h: &ServerHandler<RequestContext>, catalog: &str, name: &str) {
+        let schema = Schema {
+            name: name.to_string(),
+            catalog_name: catalog.to_string(),
+            full_name: format!("{catalog}.{name}"),
+            ..Default::default()
+        };
+        h.create(schema.into()).await.unwrap();
+    }
+
     /// An external table whose storage location is not within any registered
     /// external location is rejected by the governance containment check.
     #[tokio::test]
     async fn external_table_outside_external_location_is_rejected() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         h.create_credential(
             CreateCredentialRequest {
                 name: "cred".to_string(),
@@ -328,6 +356,7 @@ mod tests {
     #[tokio::test]
     async fn external_table_persists_client_columns() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         with_external_location(&h).await;
 
         let columns = vec![
@@ -392,6 +421,7 @@ mod tests {
     #[tokio::test]
     async fn managed_table_via_bare_create_is_rejected() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         let res = h
             .create_table(
                 CreateTableRequest {
@@ -418,6 +448,7 @@ mod tests {
     #[tokio::test]
     async fn metric_view_create_get_round_trip() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         let created = h
             .create_table(
                 CreateTableRequest {
@@ -499,6 +530,7 @@ mod tests {
     #[tokio::test]
     async fn metric_view_matching_dependencies_accepted() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         let created = h
             .create_table(
                 CreateTableRequest {
@@ -524,6 +556,7 @@ mod tests {
     #[tokio::test]
     async fn metric_view_diverging_dependencies_rejected() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         let res = h
             .create_table(
                 CreateTableRequest {
@@ -545,6 +578,7 @@ mod tests {
     #[tokio::test]
     async fn metric_view_unresolvable_source_rejected() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         let yaml = "version: \"1.1\"\nsource: orders\n\
                     measures:\n  - name: revenue\n    expr: SUM(price)\n";
         let res = h
@@ -563,6 +597,7 @@ mod tests {
     #[tokio::test]
     async fn metric_view_without_definition_is_rejected() {
         let h = handler();
+        seed_schema(&h, "cat", "sch").await;
         let res = h
             .create_table(
                 CreateTableRequest {
@@ -577,5 +612,39 @@ mod tests {
             )
             .await;
         assert!(matches!(res, Err(Error::InvalidArgument(_))), "{res:?}");
+    }
+
+    #[tokio::test]
+    async fn table_in_missing_schema_is_not_found() {
+        // The parent schema is checked before the storage location, so a missing
+        // schema wins over an uncovered location, and nothing is stored (#393).
+        let h = handler();
+        let res = h
+            .create_table(
+                CreateTableRequest {
+                    name: "tbl".to_string(),
+                    schema_name: "nope".to_string(),
+                    catalog_name: "cat".to_string(),
+                    table_type: TableType::External.into(),
+                    data_source_format: DataSourceFormat::Delta.into(),
+                    storage_location: Some("s3://bucket/other/tbl".to_string()),
+                    ..Default::default()
+                },
+                ctx(),
+            )
+            .await;
+        let err = res.expect_err("table in a missing schema must be refused");
+        assert_eq!(err.error_code(), "RESOURCE_NOT_FOUND", "{err:?}");
+        let res = h
+            .get_table(
+                GetTableRequest {
+                    full_name: "cat.nope.tbl".to_string(),
+                    ..Default::default()
+                },
+                ctx(),
+            )
+            .await;
+        let err = res.expect_err("no orphan table may be stored");
+        assert_eq!(err.error_code(), "RESOURCE_NOT_FOUND", "{err:?}");
     }
 }

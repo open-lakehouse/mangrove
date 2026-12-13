@@ -367,6 +367,20 @@ mod tests {
         .await
     }
 
+    /// Store the parent schema `cat.sch` directly; `create_table` refuses a table
+    /// whose schema does not exist.
+    async fn seed_schema(h: &ServerHandler<RequestContext>) {
+        use crate::store::ResourceStore;
+        use unitycatalog_common::models::schemas::v1::Schema;
+        let schema = Schema {
+            name: "sch".to_string(),
+            catalog_name: "cat".to_string(),
+            full_name: "cat.sch".to_string(),
+            ..Default::default()
+        };
+        h.create(schema.into()).await.unwrap();
+    }
+
     async fn create_external_table(h: &ServerHandler<RequestContext>, name: &str, url: &str) {
         use crate::api::TableHandler;
         use unitycatalog_common::models::tables::v1::{
@@ -401,6 +415,7 @@ mod tests {
         create_location(&h, "loc2", "s3://bucket/loc2")
             .await
             .unwrap();
+        seed_schema(&h).await;
         create_external_table(&h, "t", "s3://bucket/loc/t").await;
         create_external_table(&h, "t2", "s3://bucket/loc2/t2").await;
 
