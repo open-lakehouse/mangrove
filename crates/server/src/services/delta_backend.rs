@@ -421,6 +421,24 @@ impl DeltaBackend<RequestContext> for ServerHandler<RequestContext> {
         result.map_err(to_backend_err)
     }
 
+    async fn schema_exists(&self, at: &SchemaRef, _cx: &RequestContext) -> BackendResult<()> {
+        // A missing schema answers 404 `NoSuchSchemaException`, not the
+        // `NoSuchTableException` a plain store not-found maps to.
+        let schema_ident =
+            ResourceIdent::schema(ResourceName::new([at.catalog.as_str(), at.schema.as_str()]));
+        self.get(&schema_ident)
+            .await
+            .map_err(Error::from)
+            .map_err(|e| match to_backend_err(e) {
+                DeltaBackendError::NotFound(_) => DeltaBackendError::NoSuchSchema(format!(
+                    "schema '{}.{}' does not exist",
+                    at.catalog, at.schema
+                )),
+                other => other,
+            })?;
+        Ok(())
+    }
+
     async fn validate_external_location(
         &self,
         location: &str,
@@ -435,26 +453,13 @@ impl DeltaBackend<RequestContext> for ServerHandler<RequestContext> {
     async fn create_table_row(
         &self,
         spec: CreateTableSpec,
-        _cx: &RequestContext,
+        cx: &RequestContext,
     ) -> BackendResult<ResolvedTable> {
         // The parent schema must exist before anything is stored, else the table
-        // is persisted as an orphan (the REST `create_table` check, #393). A
-        // missing schema answers 404 `NoSuchSchemaException`, not the
-        // `NoSuchTableException` a plain store not-found maps to.
-        let schema_ident = ResourceIdent::schema(ResourceName::new([
-            spec.at.catalog.as_str(),
-            spec.at.schema.as_str(),
-        ]));
-        self.get(&schema_ident)
-            .await
-            .map_err(Error::from)
-            .map_err(|e| match to_backend_err(e) {
-                DeltaBackendError::NotFound(_) => DeltaBackendError::NoSuchSchema(format!(
-                    "schema '{}.{}' does not exist",
-                    spec.at.catalog, spec.at.schema
-                )),
-                other => other,
-            })?;
+        // is persisted as an orphan (the REST `create_table` check, #393). The
+        // handler already asked `schema_exists` for an EXTERNAL create; this is
+        // the guard for every create.
+        self.schema_exists(&spec.at, cx).await?;
         let adopt_ident = spec.adopt_staging.as_ref().map(|reservation| {
             ResourceIdent::staging_table(ResourceName::new([reservation.name.as_str()]))
         });
