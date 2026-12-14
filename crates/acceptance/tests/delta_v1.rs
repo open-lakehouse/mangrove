@@ -294,11 +294,9 @@ async fn unknown_tables_are_not_found() {
     assert_eq!(error_type(&body), "NoSuchTableException", "{body}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn external_create_in_a_missing_schema_is_refused() {
-    let (server, ctx) = server().await;
-    // An external location covering the table's location, so the create gets
-    // past the containment check and reaches the schema lookup.
+/// An EXTERNAL create of `orphan` under a registered external location, so the
+/// create gets past the containment check and reaches the schema lookup.
+async fn external_create_body(server: &TestServer, ctx: &JourneyContext) -> Value {
     let ext_root = format!("{}external", server.storage_root());
     ctx.client()
         .create_credential("ext_cred", Purpose::Storage)
@@ -312,10 +310,7 @@ async fn external_create_in_a_missing_schema_is_refused() {
         .create_external_location("ext_loc", &ext_root, "ext_cred")
         .await
         .expect("create external location");
-
-    let ghost = "ghost";
-    let tables_path = format!("/catalogs/{CATALOG}/schemas/{ghost}/tables");
-    let create = json!({
+    json!({
         "name": "orphan",
         "location": format!("{ext_root}/orphan"),
         "table-type": "EXTERNAL",
@@ -325,11 +320,76 @@ async fn external_create_in_a_missing_schema_is_refused() {
         "protocol": { "min-reader-version": 1, "min-writer-version": 2 },
         "properties": {},
         "last-commit-timestamp-ms": 0,
-    });
+    })
+}
+
+/// A MANAGED create of `orphan` in `schema` that honors the catalog-managed
+/// contract, adopting a reservation staged while `schema` existed. `schema` is
+/// dropped afterwards (staging itself refuses a missing schema), so the create
+/// gets past the reservation checks and reaches the schema lookup.
+async fn managed_create_body(server: &TestServer, ctx: &JourneyContext, schema: &str) -> Value {
+    ctx.client()
+        .create_schema(schema, CATALOG)
+        .await
+        .expect("create schema");
+    let (status, staging) = post(
+        server,
+        &format!("/catalogs/{CATALOG}/schemas/{schema}/staging-tables"),
+        &json!({ "name": "orphan" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{staging}");
+    ctx.client()
+        .schema(CATALOG, schema)
+        .delete()
+        .await
+        .expect("delete schema");
+
+    // Honor exactly what the staging response requires; a `null` required value
+    // means "any valid value".
+    let mut properties: serde_json::Map<String, Value> = staging["required-properties"]
+        .as_object()
+        .expect("required-properties")
+        .iter()
+        .map(|(k, v)| {
+            let v = v.as_str().unwrap_or("true");
+            (k.clone(), Value::from(v))
+        })
+        .collect();
+    properties.insert(
+        "io.unitycatalog.tableId".to_string(),
+        staging["table-id"].clone(),
+    );
+    json!({
+        "name": "orphan",
+        "location": staging["location"],
+        "table-type": "MANAGED",
+        "columns": { "type": "struct", "fields": [
+            { "name": "id", "type": "long", "nullable": true, "metadata": {} }
+        ] },
+        "protocol": staging["required-protocol"],
+        "properties": properties,
+        "last-commit-timestamp-ms": 0,
+    })
+}
+
+#[rstest]
+#[case::external("EXTERNAL")]
+#[case::managed("MANAGED")]
+#[tokio::test(flavor = "multi_thread")]
+async fn create_in_a_missing_schema_is_refused(#[case] table_type: &str) {
+    let (server, ctx) = server().await;
+    let ghost = "ghost";
+    let tables_path = format!("/catalogs/{CATALOG}/schemas/{ghost}/tables");
+    let create = match table_type {
+        "EXTERNAL" => external_create_body(&server, &ctx).await,
+        "MANAGED" => managed_create_body(&server, &ctx, ghost).await,
+        other => unreachable!("table type {other}"),
+    };
+
     let (status, body) = post(&server, &tables_path, &create).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    // TODO(#392): `NoSuchSchemaException`.
-    assert_eq!(error_type(&body), "NotFoundException", "{body}");
+    assert_eq!(error_type(&body), "NoSuchSchemaException", "{body}");
 
     // Nothing was stored: the table doesn't load ...
     let (status, body) = get(&server, &format!("{tables_path}/orphan")).await;
@@ -337,7 +397,8 @@ async fn external_create_in_a_missing_schema_is_refused() {
     assert_eq!(error_type(&body), "NoSuchTableException", "{body}");
 
     // ... and once the schema exists it lists no table, and the same create
-    // (same location, so no orphan holds it) succeeds.
+    // (same location, and for MANAGED the same still-unconsumed reservation)
+    // succeeds.
     ctx.client()
         .create_schema(ghost, CATALOG)
         .await

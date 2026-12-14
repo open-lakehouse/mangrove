@@ -64,6 +64,10 @@ pub enum DeltaBackendError {
     #[error("{0}")]
     NoSuchCatalog(String),
 
+    /// The requested schema does not exist. → 404 `NoSuchSchemaException`.
+    #[error("{0}")]
+    NoSuchSchema(String),
+
     /// A backend failure with no recognized semantics, surfaced as a generic
     /// not-found. → 404 `NotFoundException`.
     #[error("{0}")]
@@ -216,6 +220,7 @@ impl DeltaApiError {
         match &self.0 {
             DeltaBackendError::NotFound(_) => (StatusCode::NOT_FOUND, NoSuchTableException),
             DeltaBackendError::NoSuchCatalog(_) => (StatusCode::NOT_FOUND, NoSuchCatalogException),
+            DeltaBackendError::NoSuchSchema(_) => (StatusCode::NOT_FOUND, NoSuchSchemaException),
             DeltaBackendError::NotFoundGeneric(_) => (StatusCode::NOT_FOUND, NotFoundException),
             DeltaBackendError::AlreadyExists(_) => (StatusCode::CONFLICT, AlreadyExistsException),
             DeltaBackendError::PermissionDenied(_) => {
@@ -368,6 +373,18 @@ mod tests {
         let (status, json) = body_of(DeltaApiError(DeltaBackendError::CommitAlreadyAccepted)).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(json["error"]["type"], "CommitStateUnknownException");
+    }
+
+    #[tokio::test]
+    async fn no_such_schema_is_404_no_such_schema_exception() {
+        let (status, json) = body_of(DeltaApiError(DeltaBackendError::NoSuchSchema(
+            "schema 'c.s' does not exist".to_string(),
+        )))
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(json["error"]["type"], "NoSuchSchemaException");
+        assert_eq!(json["error"]["code"], 404);
+        assert_eq!(json["error"]["message"], "schema 'c.s' does not exist");
     }
 
     #[test]
