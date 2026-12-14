@@ -437,6 +437,26 @@ impl DeltaBackend<RequestContext> for ServerHandler<RequestContext> {
         spec: CreateTableSpec,
         _cx: &RequestContext,
     ) -> BackendResult<ResolvedTable> {
+        // The parent schema must exist before anything is stored, else the table
+        // is persisted as an orphan (the REST `create_table` check, #393). A
+        // missing schema answers 404 `NotFoundException`, not the
+        // `NoSuchTableException` a plain store not-found maps to.
+        // TODO(#392): answer `NoSuchSchemaException` once `DeltaBackendError` has
+        // a schema variant.
+        let schema_ident = ResourceIdent::schema(ResourceName::new([
+            spec.at.catalog.as_str(),
+            spec.at.schema.as_str(),
+        ]));
+        self.get(&schema_ident)
+            .await
+            .map_err(Error::from)
+            .map_err(|e| match to_backend_err(e) {
+                DeltaBackendError::NotFound(_) => DeltaBackendError::NotFoundGeneric(format!(
+                    "schema '{}.{}' does not exist",
+                    spec.at.catalog, spec.at.schema
+                )),
+                other => other,
+            })?;
         let adopt_ident = spec.adopt_staging.as_ref().map(|reservation| {
             ResourceIdent::staging_table(ResourceName::new([reservation.name.as_str()]))
         });
