@@ -84,15 +84,20 @@ impl TableHandler<RequestContext> for ServerHandler<RequestContext> {
 
         // The parent schema must exist before anything is validated or stored,
         // else the table is persisted as an orphan (#393). A missing schema
-        // surfaces as the store's not-found error (404 `RESOURCE_NOT_FOUND`).
-        // TODO(#392): answer `SCHEMA_DOES_NOT_EXIST` like the reference server;
-        // that needs a new `SchemaDoesNotExist` variant in olai-uc-handlers'
-        // `Error` (a breaking `feat(handlers)!` change).
+        // answers 404 `SCHEMA_DOES_NOT_EXIST` like the reference server (#392);
+        // any other lookup error passes through unchanged.
         self.get(&ResourceIdent::schema(ResourceName::new([
             &request.catalog_name,
             &request.schema_name,
         ])))
-        .await?;
+        .await
+        .map_err(|e| match e {
+            unitycatalog_common::Error::NotFound => Error::schema_does_not_exist(format!(
+                "{}.{}",
+                request.catalog_name, request.schema_name
+            )),
+            other => other.into(),
+        })?;
 
         let info = if request.table_type == TableType::External {
             // External table: a metadata-only registration over data that already
@@ -615,7 +620,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn table_in_missing_schema_is_not_found() {
+    async fn table_in_missing_schema_is_schema_does_not_exist() {
         // The parent schema is checked before the storage location, so a missing
         // schema wins over an uncovered location, and nothing is stored (#393).
         let h = handler();
@@ -634,7 +639,11 @@ mod tests {
             )
             .await;
         let err = res.expect_err("table in a missing schema must be refused");
-        assert_eq!(err.error_code(), "RESOURCE_NOT_FOUND", "{err:?}");
+        assert!(
+            matches!(&err, Error::SchemaDoesNotExist(name) if name == "cat.nope"),
+            "{err:?}"
+        );
+        assert_eq!(err.error_code(), "SCHEMA_DOES_NOT_EXIST", "{err:?}");
         let res = h
             .get_table(
                 GetTableRequest {

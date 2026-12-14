@@ -69,7 +69,7 @@ fn metric_view(catalog: &str, schema: &str, name: &str) -> Value {
 }
 
 #[tokio::test]
-async fn create_table_in_missing_schema_is_not_found_and_stores_nothing() {
+async fn create_table_in_missing_schema_is_schema_does_not_exist_and_stores_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let app = app(dir.path()).await;
 
@@ -85,10 +85,14 @@ async fn create_table_in_missing_schema_is_not_found_and_stores_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["errorCode"], "RESOURCE_NOT_FOUND", "{body}");
+    assert_eq!(body["errorCode"], "SCHEMA_DOES_NOT_EXIST", "{body}");
+    assert_eq!(
+        body["message"], "Schema 'cat.missing' does not exist.",
+        "{body}"
+    );
 
     // The schema is checked before the storage location, so an external table
-    // whose location no external location covers is refused as not-found too.
+    // whose location no external location covers is refused the same way.
     let (status, body) = call(
         &app,
         "POST",
@@ -104,7 +108,7 @@ async fn create_table_in_missing_schema_is_not_found_and_stores_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["errorCode"], "RESOURCE_NOT_FOUND", "{body}");
+    assert_eq!(body["errorCode"], "SCHEMA_DOES_NOT_EXIST", "{body}");
 
     // No orphan table was persisted under the missing schema.
     let (status, body) = call(&app, "GET", &format!("{TABLES}/cat.missing.orphan"), None).await;

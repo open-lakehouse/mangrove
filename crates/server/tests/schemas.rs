@@ -53,7 +53,7 @@ async fn call(app: &Router, method: &str, path: &str, body: Option<Value>) -> (S
 }
 
 #[tokio::test]
-async fn create_schema_in_missing_catalog_is_not_found_and_stores_nothing() {
+async fn create_schema_in_missing_catalog_is_catalog_does_not_exist_and_stores_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let app = app(dir.path()).await;
 
@@ -65,7 +65,11 @@ async fn create_schema_in_missing_catalog_is_not_found_and_stores_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["errorCode"], "RESOURCE_NOT_FOUND", "{body}");
+    assert_eq!(body["errorCode"], "CATALOG_DOES_NOT_EXIST", "{body}");
+    assert_eq!(
+        body["message"], "Catalog 'missing' does not exist.",
+        "{body}"
+    );
 
     // No orphan schema was persisted under the missing catalog.
     let (status, body) = call(&app, "GET", &format!("{SCHEMAS}/missing.orphan"), None).await;

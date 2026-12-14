@@ -27,14 +27,18 @@ impl SchemaHandler<RequestContext> for ServerHandler<RequestContext> {
 
         // The parent catalog must exist before anything is validated or stored,
         // else the schema is persisted as an orphan (#372). A missing catalog
-        // surfaces as the store's not-found error (404 `RESOURCE_NOT_FOUND`).
-        // TODO: answer `CATALOG_DOES_NOT_EXIST` like the reference server; that
-        // needs a new `CatalogDoesNotExist` variant in olai-uc-handlers' `Error`
-        // (a breaking `feat(handlers)!` change, tracked separately).
+        // answers 404 `CATALOG_DOES_NOT_EXIST` like the reference server (#392);
+        // any other lookup error passes through unchanged.
         self.get(&ResourceIdent::catalog(ResourceName::new([
             &request.catalog_name
         ])))
-        .await?;
+        .await
+        .map_err(|e| match e {
+            unitycatalog_common::Error::NotFound => {
+                Error::catalog_does_not_exist(&request.catalog_name)
+            }
+            other => other.into(),
+        })?;
 
         // When the schema is created with its own storage root, echo the root
         // back on the schema (`storage_root`) and materialize a managed storage
@@ -308,7 +312,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn schema_in_missing_catalog_is_not_found() {
+    async fn schema_in_missing_catalog_is_catalog_does_not_exist() {
         // The parent catalog is checked before the storage root, so a missing
         // catalog wins over an uncovered root, and nothing is stored (#372).
         let h = handler();
@@ -316,7 +320,11 @@ mod tests {
             .create_schema(create_req("nope", "sch", Some("s3://bucket/sch")), ctx())
             .await;
         let err = res.expect_err("schema in a missing catalog must be refused");
-        assert_eq!(err.error_code(), "RESOURCE_NOT_FOUND", "{err:?}");
+        assert!(
+            matches!(&err, Error::CatalogDoesNotExist(name) if name == "nope"),
+            "{err:?}"
+        );
+        assert_eq!(err.error_code(), "CATALOG_DOES_NOT_EXIST", "{err:?}");
         let res = h
             .get_schema(
                 GetSchemaRequest {

@@ -30,6 +30,17 @@ pub enum Error {
     #[error("Entity not found.")]
     NotFound,
 
+    /// The parent catalog of a resource being created does not exist. Carries
+    /// the catalog name. → 404 `CATALOG_DOES_NOT_EXIST`.
+    #[error("Catalog '{0}' does not exist.")]
+    CatalogDoesNotExist(String),
+
+    /// The parent schema of a resource being created does not exist. Carries
+    /// the schema's full name (`<catalog>.<schema>`). → 404
+    /// `SCHEMA_DOES_NOT_EXIST`.
+    #[error("Schema '{0}' does not exist.")]
+    SchemaDoesNotExist(String),
+
     #[error("No or invalid token provided.")]
     Unauthenticated,
 
@@ -87,10 +98,22 @@ impl Error {
         Error::InvalidArgument(message.to_string())
     }
 
+    /// The parent catalog `name` does not exist.
+    pub fn catalog_does_not_exist(name: impl ToString) -> Self {
+        Error::CatalogDoesNotExist(name.to_string())
+    }
+
+    /// The parent schema `full_name` (`<catalog>.<schema>`) does not exist.
+    pub fn schema_does_not_exist(full_name: impl ToString) -> Self {
+        Error::SchemaDoesNotExist(full_name.to_string())
+    }
+
     /// Returns a machine-readable error code matching the UC API spec.
     pub fn error_code(&self) -> &str {
         match self {
             Error::NotFound => "RESOURCE_NOT_FOUND",
+            Error::CatalogDoesNotExist(_) => "CATALOG_DOES_NOT_EXIST",
+            Error::SchemaDoesNotExist(_) => "SCHEMA_DOES_NOT_EXIST",
             Error::AlreadyExists => "RESOURCE_ALREADY_EXISTS",
             Error::CommitVersionConflict(_) => "COMMIT_VERSION_CONFLICT",
             Error::UpdateRequirementConflict(_) => "UPDATE_REQUIREMENT_CONFLICT",
@@ -184,6 +207,17 @@ mod response {
                     StatusCode::NOT_FOUND,
                     "The requested resource does not exist.",
                 ),
+                // The message names the missing parent, like the reference server.
+                Error::CatalogDoesNotExist(_) | Error::SchemaDoesNotExist(_) => {
+                    return (
+                        StatusCode::NOT_FOUND,
+                        Json(ErrorResponse {
+                            error_code,
+                            message: self.to_string(),
+                        }),
+                    )
+                        .into_response();
+                }
                 Error::NotAllowed => (
                     StatusCode::FORBIDDEN,
                     "The request is forbidden from being fulfilled.",
@@ -270,6 +304,35 @@ mod response {
                 }),
             )
                 .into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn parent_does_not_exist_codes() {
+        let err = Error::catalog_does_not_exist("cat");
+        assert_eq!(err.error_code(), "CATALOG_DOES_NOT_EXIST");
+        assert_eq!(err.to_string(), "Catalog 'cat' does not exist.");
+        let err = Error::schema_does_not_exist("cat.sch");
+        assert_eq!(err.error_code(), "SCHEMA_DOES_NOT_EXIST");
+        assert_eq!(err.to_string(), "Schema 'cat.sch' does not exist.");
+    }
+
+    #[cfg(feature = "axum")]
+    #[test]
+    fn parent_does_not_exist_is_404() {
+        use axum::http::StatusCode;
+        use axum::response::IntoResponse;
+
+        for err in [
+            Error::catalog_does_not_exist("cat"),
+            Error::schema_does_not_exist("cat.sch"),
+        ] {
+            assert_eq!(err.into_response().status(), StatusCode::NOT_FOUND);
         }
     }
 }
