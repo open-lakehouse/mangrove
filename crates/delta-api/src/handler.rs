@@ -267,6 +267,10 @@ where
             (Some(staging.table_id.clone()), Some(staging))
         } else {
             // EXTERNAL: the location must live inside a registered external location.
+            // The parent schema is checked first, as REST `create_table` does, so a
+            // create in a missing schema answers the schema error, not a location
+            // error.
+            self.schema_exists(&path, &context).await?;
             self.validate_external_location(&request.location, &context)
                 .await?;
             (None, None)

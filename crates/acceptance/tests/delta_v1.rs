@@ -417,6 +417,39 @@ async fn create_in_a_missing_schema_is_refused(#[case] table_type: &str) {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// The parent schema is checked before the external location, as REST
+/// `create_table` does: an EXTERNAL create in a missing schema at a location no
+/// external location covers answers the schema error, not the location error.
+#[tokio::test(flavor = "multi_thread")]
+async fn external_create_in_a_missing_schema_outside_any_external_location() {
+    let (server, _ctx) = server().await;
+    // No external location is registered, so nothing covers this location.
+    let create = json!({
+        "name": "orphan",
+        "location": format!("{}uncovered/orphan", server.storage_root()),
+        "table-type": "EXTERNAL",
+        "columns": { "type": "struct", "fields": [
+            { "name": "id", "type": "long", "nullable": true, "metadata": {} }
+        ] },
+        "protocol": { "min-reader-version": 1, "min-writer-version": 2 },
+        "properties": {},
+        "last-commit-timestamp-ms": 0,
+    });
+
+    let ghost_tables = format!("/catalogs/{CATALOG}/schemas/ghost/tables");
+    let (status, body) = post(&server, &ghost_tables, &create).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(error_type(&body), "NoSuchSchemaException", "{body}");
+
+    // The location really is uncovered: in an existing schema the same create
+    // answers the location error, and stores nothing.
+    let tables_path = format!("/catalogs/{CATALOG}/schemas/{SCHEMA}/tables");
+    let (status, body) = post(&server, &tables_path, &create).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = get(&server, &format!("{tables_path}/orphan")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+}
+
 /// The conformance battery `integration_oss_rust` runs in CI, here in-process,
 /// so it also runs locally without booting a server.
 #[tokio::test(flavor = "multi_thread")]

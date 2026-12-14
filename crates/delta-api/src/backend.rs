@@ -383,6 +383,20 @@ pub trait DeltaBackend<Cx: Send + Sync = ()>: Send + Sync + 'static {
     /// Resolve a table by 3-part name. Missing → [`DeltaBackendError::NotFound`].
     async fn resolve_table(&self, table: &TableRef, cx: &Cx) -> BackendResult<ResolvedTable>;
 
+    /// Confirm a table's parent schema exists before `createTable` validates
+    /// anything else about the table. Missing →
+    /// [`DeltaBackendError::NoSuchSchema`].
+    ///
+    /// The handler calls this ahead of
+    /// [`validate_external_location`](DeltaBackend::validate_external_location),
+    /// so a create in a missing schema answers the schema error rather than a
+    /// location error. It is an early answer, not the guard: `create_table_row`
+    /// must still refuse a missing schema. The default accepts every schema,
+    /// which suits a backend that leaves the check to `create_table_row`.
+    async fn schema_exists(&self, _at: &SchemaRef, _cx: &Cx) -> BackendResult<()> {
+        Ok(())
+    }
+
     /// Validate that an EXTERNAL table location lies within a registered external
     /// location.
     async fn validate_external_location(&self, location: &str, cx: &Cx) -> BackendResult<()>;
