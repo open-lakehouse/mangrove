@@ -87,6 +87,20 @@ mod tests {
     }
 
     #[test]
+    fn catalog_does_not_exist_is_not_found() {
+        let err = Error::Client(
+            unitycatalog_client::UcApiError::from_api_response(
+                404,
+                "CATALOG_DOES_NOT_EXIST",
+                "Catalog 'missing' does not exist.".into(),
+            )
+            .into(),
+        );
+        assert_eq!(err.kind(), ErrorKind::NotFound);
+        assert_eq!(err.exit_code(), 3);
+    }
+
+    #[test]
     fn io_error_is_other() {
         let err = Error::Io(std::io::Error::other("boom"));
         assert_eq!(err.kind(), ErrorKind::Other);

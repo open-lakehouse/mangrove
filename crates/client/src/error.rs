@@ -157,9 +157,19 @@ pub(crate) async fn check_api_response(response: reqwest::Response) -> Result<re
 }
 
 impl Error {
+    /// Whether this is a not-found error: a `RESOURCE_NOT_FOUND`, a missing
+    /// parent (`CATALOG_DOES_NOT_EXIST` / `SCHEMA_DOES_NOT_EXIST`), or a Delta
+    /// not-found envelope. [`UcApiError::error_code`] still reports the original
+    /// wire code.
     pub fn is_not_found(&self) -> bool {
         match self {
             Error::Api(UcApiError::NotFound { .. }) => true,
+            Error::Api(UcApiError::Other { error_code, .. }) => {
+                matches!(
+                    error_code.as_str(),
+                    "CATALOG_DOES_NOT_EXIST" | "SCHEMA_DOES_NOT_EXIST"
+                )
+            }
             Error::Delta(model) => model.error_type.is_not_found(),
             _ => false,
         }
@@ -442,6 +452,23 @@ mod tests {
             err,
             Error::Api(UcApiError::NotFound { ref message }) if message == "catalog 'foo' not found"
         ));
+    }
+
+    #[test]
+    fn test_parse_error_parent_does_not_exist_is_not_found() {
+        for code in ["CATALOG_DOES_NOT_EXIST", "SCHEMA_DOES_NOT_EXIST"] {
+            let body = format!(r#"{{"error_code":"{code}","message":"missing"}}"#);
+            let err = parse_error(404, Some(body.as_bytes()));
+            assert!(err.is_not_found(), "{code} should be not found");
+            assert!(!err.is_already_exists());
+            match err {
+                Error::Api(ref api) => {
+                    assert_eq!(api.error_code(), code);
+                    assert_eq!(api.http_status(), 404);
+                }
+                other => panic!("unexpected error: {other:?}"),
+            }
+        }
     }
 
     #[tokio::test]

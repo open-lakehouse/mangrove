@@ -86,6 +86,10 @@ async fn create_table_in_missing_schema_is_schema_does_not_exist_and_stores_noth
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["errorCode"], "SCHEMA_DOES_NOT_EXIST", "{body}");
+    assert_eq!(
+        body["message"], "Schema 'cat.missing' does not exist.",
+        "{body}"
+    );
 
     // The schema is checked before the storage location, so an external table
     // whose location no external location covers is refused the same way.
