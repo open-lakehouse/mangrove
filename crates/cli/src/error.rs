@@ -87,24 +87,29 @@ mod tests {
     }
 
     #[test]
-    fn catalog_does_not_exist_is_not_found() {
-        let err = Error::Client(
-            unitycatalog_client::UcApiError::from_api_response(
-                404,
-                "CATALOG_DOES_NOT_EXIST",
-                "Catalog 'missing' does not exist.".into(),
-            )
-            .into(),
-        );
-        assert_eq!(err.kind(), ErrorKind::NotFound);
-        assert_eq!(err.exit_code(), 3);
-    }
-
-    #[test]
     fn io_error_is_other() {
         let err = Error::Io(std::io::Error::other("boom"));
         assert_eq!(err.kind(), ErrorKind::Other);
         assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn missing_parent_is_not_found() {
+        // A schema in a missing catalog / a table in a missing schema answers a
+        // 404 with a resource-specific code; it is still a not-found (exit 3).
+        for code in ["CATALOG_DOES_NOT_EXIST", "SCHEMA_DOES_NOT_EXIST"] {
+            let err = Error::Client(
+                unitycatalog_client::UcApiError::from_api_response(
+                    404,
+                    code,
+                    "does not exist".into(),
+                )
+                .into(),
+            );
+            assert_eq!(err.kind(), ErrorKind::NotFound, "{code}");
+            assert_eq!(err.kind().as_str(), "not_found", "{code}");
+            assert_eq!(err.exit_code(), 3, "{code}");
+        }
     }
 
     #[test]

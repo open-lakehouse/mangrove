@@ -157,19 +157,11 @@ pub(crate) async fn check_api_response(response: reqwest::Response) -> Result<re
 }
 
 impl Error {
-    /// Whether this is a not-found error: a `RESOURCE_NOT_FOUND`, a missing
-    /// parent (`CATALOG_DOES_NOT_EXIST` / `SCHEMA_DOES_NOT_EXIST`), or a Delta
-    /// not-found envelope. [`UcApiError::error_code`] still reports the original
-    /// wire code.
+    /// Whether the resource (or the parent it was addressed under) does not
+    /// exist. See [`UcApiError::is_not_found`] for the UC API codes covered.
     pub fn is_not_found(&self) -> bool {
         match self {
-            Error::Api(UcApiError::NotFound { .. }) => true,
-            Error::Api(UcApiError::Other { error_code, .. }) => {
-                matches!(
-                    error_code.as_str(),
-                    "CATALOG_DOES_NOT_EXIST" | "SCHEMA_DOES_NOT_EXIST"
-                )
-            }
+            Error::Api(api) => api.is_not_found(),
             Error::Delta(model) => model.error_type.is_not_found(),
             _ => false,
         }
@@ -310,7 +302,31 @@ pub enum UcApiError {
     },
 }
 
+/// The resource-specific not-found codes the server answers for a missing
+/// parent (a schema in a missing catalog, a table in a missing schema), like the
+/// reference server. They parse to [`UcApiError::Other`] so the wire code is
+/// kept, and [`UcApiError::is_not_found`] counts them as not-found.
+const PARENT_DOES_NOT_EXIST_CODES: &[&str] = &["CATALOG_DOES_NOT_EXIST", "SCHEMA_DOES_NOT_EXIST"];
+
 impl UcApiError {
+    /// Whether this is a not-found: `RESOURCE_NOT_FOUND`, or a 404
+    /// `CATALOG_DOES_NOT_EXIST` / `SCHEMA_DOES_NOT_EXIST`.
+    ///
+    /// Only those known codes count, not any 404: a 404 without a UC error body
+    /// is a missing route (see [`Error::is_route_missing`]), not a missing
+    /// resource.
+    pub fn is_not_found(&self) -> bool {
+        match self {
+            UcApiError::NotFound { .. } => true,
+            UcApiError::Other {
+                status: 404,
+                error_code,
+                ..
+            } => PARENT_DOES_NOT_EXIST_CODES.contains(&error_code.as_str()),
+            _ => false,
+        }
+    }
+
     /// Returns the UC API error code string.
     pub fn error_code(&self) -> &str {
         match self {
@@ -454,21 +470,37 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn test_parse_error_parent_does_not_exist_is_not_found() {
+    #[tokio::test]
+    async fn test_parse_error_parent_does_not_exist_is_not_found() {
         for code in ["CATALOG_DOES_NOT_EXIST", "SCHEMA_DOES_NOT_EXIST"] {
             let body = format!(r#"{{"error_code":"{code}","message":"missing"}}"#);
-            let err = parse_error(404, Some(body.as_bytes()));
-            assert!(err.is_not_found(), "{code} should be not found");
-            assert!(!err.is_already_exists());
-            match err {
-                Error::Api(ref api) => {
-                    assert_eq!(api.error_code(), code);
-                    assert_eq!(api.http_status(), 404);
-                }
-                other => panic!("unexpected error: {other:?}"),
-            }
+            let resp = http::Response::builder()
+                .status(404)
+                .header("content-type", "application/json")
+                .body(bytes::Bytes::from(body))
+                .map(reqwest::Response::from)
+                .unwrap();
+            let err = parse_error_response(resp).await;
+            assert!(err.is_not_found(), "{code}: {err:?}");
+            let Error::Api(api) = &err else {
+                panic!("{code}: expected an API error, got {err:?}");
+            };
+            assert_eq!(api.error_code(), code);
+            assert_eq!(api.http_status(), 404);
         }
+    }
+
+    #[test]
+    fn test_unknown_404_code_is_not_not_found() {
+        // Only the known parent codes are lifted; an unknown code or a bare 404
+        // (a missing route) stays a plain `Other`.
+        let err: Error = UcApiError::from_api_response(404, "SOMETHING_ELSE", "x".into()).into();
+        assert!(!err.is_not_found());
+        assert!(!parse_error(404, Some(b"Not Found")).is_not_found());
+        // The parent codes count only with a 404.
+        let err: Error =
+            UcApiError::from_api_response(400, "CATALOG_DOES_NOT_EXIST", "x".into()).into();
+        assert!(!err.is_not_found());
     }
 
     #[tokio::test]
