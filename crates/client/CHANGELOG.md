@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.16](https://github.com/open-lakehouse/mangrove/compare/olai-uc-client-v0.0.15...olai-uc-client-v0.0.16) - 2026-12-16
+
+### Added
+
+- *(handlers)* [**breaking**] add CatalogDoesNotExist and SchemaDoesNotExist errors (#396)
+
+### Fixed
+
+- send full_name and version in the finalize body (#399)
+
 ## [0.0.12](https://github.com/open-lakehouse/mangrove/compare/olai-uc-client-v0.0.11...olai-uc-client-v0.0.12) - 2026-11-15
 
 ### Added

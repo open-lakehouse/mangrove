@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.25](https://github.com/open-lakehouse/mangrove/compare/olai-uc-server-v0.0.24...olai-uc-server-v0.0.25) - 2026-12-16
+
+### Added
+
+- *(handlers)* [**breaking**] add CatalogDoesNotExist and SchemaDoesNotExist errors (#396)
+
+### Fixed
+
+- check the schema before the external location on a Delta v1 EXTERNAL create (#398)
+- answer NoSuchSchemaException for a Delta v1 table in a missing schema (#397)
+- refuse a Delta v1 table whose schema does not exist (#395)
+- refuse a table whose schema does not exist (#394)
+- refuse a schema whose catalog does not exist (#390)
+
 ## [0.0.24](https://github.com/open-lakehouse/mangrove/compare/olai-uc-server-v0.0.23...olai-uc-server-v0.0.24) - 2026-11-24
 
 ### Added
