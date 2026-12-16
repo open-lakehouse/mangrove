@@ -161,10 +161,12 @@ impl ModelVersionServiceClient {
             encode_path_value(&request.version, false)
         );
         let url = self.base_url.join(&formatted_path)?;
-        let mut body = request.clone();
-        body.full_name = Default::default();
-        body.version = Default::default();
-        let response = self.client.patch(url).json(&body).send_unchecked().await?;
+        let response = self
+            .client
+            .patch(url)
+            .json(request)
+            .send_unchecked()
+            .await?;
         if !response.status().is_success() {
             return Err(crate::error::parse_error_response(response).await);
         }

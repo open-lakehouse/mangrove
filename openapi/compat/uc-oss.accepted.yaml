@@ -272,8 +272,10 @@ accepted:
     rule: new-required-request-property
     path: /models/.*/finalize
     reason: >-
-      BUG: OSS expects full_name and version in the finalize body, but our
-      client sends an empty body.
+      Spec only: the client now sends full_name and version in the finalize
+      body (#378), but the generated spec still shows an empty body because
+      trestle's enrich-openapi dedup_path_params ignores
+      path_fields_in_body_methods. Remove this entry once trestle is fixed.
     issue: "#378"
   - direction: client
     rule: request-property-min-items-set

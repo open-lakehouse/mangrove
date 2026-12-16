@@ -34,6 +34,10 @@ generate:
       # Gate each service behind a cargo feature named after its model package,
       # matching the per-resource features of olai-uc-common / olai-uc-handlers.
       resource_features: true
+      # RPCs whose request body keeps the path fields as well. UC OSS (v0.7.0)
+      # requires `full_name` and `version` in the finalize body (#378).
+      path_fields_in_body_methods:
+        - unitycatalog.model_versions.v1.ModelVersionsService.FinalizeModelVersion
       # `impl <Handler> for <ServiceClient>` per service (feature `handlers`), so a
       # client can back a resource with an upstream server. Temporary credentials
       # are hand-written: they reuse the client's null-oneof response workaround.
