@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-cli"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "axum",
  "buffa",
@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-client"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "async-trait",
  "buffa",
@@ -3557,7 +3557,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-delta-api"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "async-trait",
  "axum",
@@ -3575,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-files-api"
-version = "0.0.14"
+version = "0.0.15"
 dependencies = [
  "async-trait",
  "axum",
@@ -3615,7 +3615,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-handlers"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "async-trait",
  "axum",
@@ -3632,7 +3632,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-object-store"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3659,7 +3659,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-postgres"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3680,7 +3680,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-server"
-version = "0.0.24"
+version = "0.0.25"
 dependencies = [
  "async-trait",
  "axum",
@@ -3757,7 +3757,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-sqlite"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "async-trait",
  "bytes",
@@ -3794,7 +3794,7 @@ dependencies = [
 
 [[package]]
 name = "olai-uc-storage-proxy"
-version = "0.0.15"
+version = "0.0.16"
 dependencies = [
  "async-trait",
  "axum",
@@ -6373,7 +6373,7 @@ version = "0.0.9"
 
 [[package]]
 name = "unity-catalog-node"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "buffa",
  "env_logger 0.11.11",
