@@ -16,7 +16,9 @@
 //! Privileges are the canonical names of the grants API's
 //! [`Privilege`] enum
 //! (`USE_CATALOG`); the API accepts the OSS spelling with spaces too
-//! (`USE CATALOG`) and answers with it.
+//! (`USE CATALOG`) and answers with it. A privilege granted must apply to the
+//! type of the securable ([`GRANTABLE_PRIVILEGES`]); one revoked need only be
+//! known, so a grant stored before that check can still be revoked.
 
 use std::sync::Arc;
 
@@ -321,6 +323,182 @@ pub fn grants_securable(securable_type: &str, full_name: &str) -> Result<Securab
     Ok(securable)
 }
 
+/// The privileges that apply to each securable type of the grants API, after
+/// Databricks' Unity Catalog privilege types by securable
+/// (<https://docs.databricks.com/en/data-governance/unity-catalog/manage-privileges/privileges.html>),
+/// restricted to the privileges of [`Privilege`].
+///
+/// Privileges inherit down the hierarchy, so a container lists its own
+/// privileges plus those of the objects it contains: `SELECT` on a schema covers
+/// its tables. The metastore's privileges don't inherit, except `READ_METADATA`,
+/// which reaches every object in the metastore; it takes no `ALL PRIVILEGES` or
+/// `MANAGE`. A `credential` takes a storage credential's privileges.
+///
+/// The single source of truth: the grants API refuses to grant a privilege that
+/// isn't listed for the securable's type (a revoke isn't checked against it),
+/// and the UI's `GRANTABLE_PRIVILEGES` is
+/// generated from this table (see [`GRANTABLE_PRIVILEGES_JSON`]).
+pub const GRANTABLE_PRIVILEGES: &[(&str, &[Privilege])] = {
+    use Privilege::*;
+    &[
+        (
+            "metastore",
+            &[
+                CREATE_CATALOG,
+                CREATE_EXTERNAL_LOCATION,
+                CREATE_STORAGE_CREDENTIAL,
+                CREATE_SHARE,
+                CREATE_RECIPIENT,
+                CREATE_PROVIDER,
+                USE_SHARE,
+                USE_RECIPIENT,
+                USE_PROVIDER,
+                SET_SHARE_PERMISSION,
+                READ_METADATA,
+            ],
+        ),
+        (
+            "catalog",
+            &[
+                ALL_PRIVILEGES,
+                BROWSE,
+                USE_CATALOG,
+                CREATE_SCHEMA,
+                USE_SCHEMA,
+                CREATE_TABLE,
+                CREATE_FUNCTION,
+                CREATE_VOLUME,
+                CREATE_MODEL,
+                SELECT,
+                MODIFY,
+                EXECUTE,
+                READ_VOLUME,
+                WRITE_VOLUME,
+                READ_METADATA,
+                EXTERNAL_USE_SCHEMA,
+                APPLY_TAG,
+                MANAGE,
+            ],
+        ),
+        (
+            "schema",
+            &[
+                ALL_PRIVILEGES,
+                USE_SCHEMA,
+                CREATE_TABLE,
+                CREATE_FUNCTION,
+                CREATE_VOLUME,
+                CREATE_MODEL,
+                SELECT,
+                MODIFY,
+                EXECUTE,
+                READ_VOLUME,
+                WRITE_VOLUME,
+                READ_METADATA,
+                EXTERNAL_USE_SCHEMA,
+                APPLY_TAG,
+                MANAGE,
+            ],
+        ),
+        (
+            "table",
+            &[
+                ALL_PRIVILEGES,
+                SELECT,
+                MODIFY,
+                READ_METADATA,
+                APPLY_TAG,
+                MANAGE,
+            ],
+        ),
+        (
+            "function",
+            &[ALL_PRIVILEGES, EXECUTE, READ_METADATA, MANAGE],
+        ),
+        (
+            "volume",
+            &[
+                ALL_PRIVILEGES,
+                READ_VOLUME,
+                WRITE_VOLUME,
+                READ_METADATA,
+                APPLY_TAG,
+                MANAGE,
+            ],
+        ),
+        (
+            "registered_model",
+            &[
+                ALL_PRIVILEGES,
+                EXECUTE,
+                CREATE_MODEL_VERSION,
+                READ_METADATA,
+                APPLY_TAG,
+                MANAGE,
+            ],
+        ),
+        (
+            "external_location",
+            &[
+                ALL_PRIVILEGES,
+                BROWSE,
+                READ_FILES,
+                WRITE_FILES,
+                CREATE_EXTERNAL_TABLE,
+                CREATE_EXTERNAL_VOLUME,
+                CREATE_MANAGED_STORAGE,
+                EXTERNAL_USE_LOCATION,
+                READ_METADATA,
+                MANAGE,
+            ],
+        ),
+        (
+            "credential",
+            &[
+                ALL_PRIVILEGES,
+                CREATE_EXTERNAL_LOCATION,
+                CREATE_EXTERNAL_TABLE,
+                READ_FILES,
+                WRITE_FILES,
+                READ_METADATA,
+                MANAGE,
+            ],
+        ),
+    ]
+};
+
+/// Where [`GRANTABLE_PRIVILEGES`] is written for the UI, relative to the
+/// repository root. Regenerate it with
+/// `UPDATE_GRANTABLE_PRIVILEGES=1 cargo test -p olai-uc-server --lib grants::tests::the_ui_table_is_the_servers`;
+/// that test fails while it is out of date.
+pub const GRANTABLE_PRIVILEGES_JSON: &str =
+    "node/unity-catalog-client/src/grantable-privileges.json";
+
+/// The privileges that apply to a securable of `securable_type` (a grants API
+/// type, any case), none for an unknown type.
+pub fn grantable_privileges(securable_type: &str) -> Option<&'static [Privilege]> {
+    GRANTABLE_PRIVILEGES
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(securable_type))
+        .map(|(_, privileges)| *privileges)
+}
+
+/// The canonical name of a privilege (see [`parse_privilege`]) that applies to
+/// a securable of `securable_type`; [`Error::InvalidArgument`] naming both when
+/// it doesn't.
+pub fn parse_grantable(securable_type: &str, raw: &str) -> Result<String> {
+    let name = parse_privilege(raw)?;
+    let applies = grantable_privileges(securable_type)
+        .is_some_and(|privileges| privileges.iter().any(|p| p.proto_name() == name));
+    if !applies {
+        return Err(Error::invalid_argument(format!(
+            "privilege '{name}' does not apply to securable type '{}'",
+            securable_type.to_ascii_lowercase()
+        )));
+    }
+    Ok(name)
+}
+
 /// The canonical name of a grantable privilege, in either spelling (`USE
 /// CATALOG`, `USE_CATALOG`, any case). [`OWNER`] and unknown names are refused.
 pub fn parse_privilege(raw: &str) -> Result<String> {
@@ -385,5 +563,122 @@ mod tests {
         assert!(grants_securable("table", "main.sales").is_err());
         assert!(grants_securable("share", "s").is_err());
         assert!(grants_securable("catalog", "").is_err());
+    }
+
+    /// [`GRANTABLE_PRIVILEGES`] as the JSON the UI reads.
+    fn grantable_privileges_json() -> String {
+        let types: Vec<String> = GRANTABLE_PRIVILEGES
+            .iter()
+            .map(|(name, privileges)| {
+                let privileges: Vec<String> = privileges
+                    .iter()
+                    .map(|p| format!("      \"{}\"", p.proto_name()))
+                    .collect();
+                format!("    \"{name}\": [\n{}\n    ]", privileges.join(",\n"))
+            })
+            .collect();
+        format!(
+            "{{\n  \"@generated\": \"From GRANTABLE_PRIVILEGES in crates/server/src/grants.rs. Do not edit: regenerate with `UPDATE_GRANTABLE_PRIVILEGES=1 cargo test -p olai-uc-server --lib grants::tests::the_ui_table_is_the_servers`.\",\n  \"privileges\": {{\n{}\n  }}\n}}\n",
+            types.join(",\n")
+        )
+    }
+
+    /// The reason of an [`Error::InvalidArgument`].
+    fn reason(result: Result<String>) -> String {
+        match result {
+            Err(Error::InvalidArgument(message)) => message,
+            other => panic!("not an invalid argument: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_type_and_privilege_is_in_the_table() {
+        for (securable_type, privileges) in GRANTABLE_PRIVILEGES {
+            let name = if *securable_type == "metastore" {
+                ""
+            } else {
+                "a.b.c"
+            };
+            // A type of the table is one of the grants API (the full name may
+            // not fit it, the type must).
+            if let Err(e) = grants_securable(securable_type, name).map(|_| String::new()) {
+                let message = reason(Err(e));
+                assert!(!message.contains("securable_type"), "{message}");
+            }
+            let unique: std::collections::HashSet<_> = privileges.iter().collect();
+            assert_eq!(unique.len(), privileges.len(), "{securable_type}");
+            assert!(!privileges.contains(&Privilege::PRIVILEGE_UNSPECIFIED));
+        }
+        // Every privilege applies somewhere: a new one must be placed.
+        for privilege in Privilege::values() {
+            if *privilege == Privilege::PRIVILEGE_UNSPECIFIED {
+                continue;
+            }
+            assert!(
+                GRANTABLE_PRIVILEGES
+                    .iter()
+                    .any(|(_, privileges)| privileges.contains(privilege)),
+                "{privilege:?} applies to no securable type"
+            );
+        }
+    }
+
+    #[rstest::rstest]
+    #[case::metastore("metastore", "CREATE CATALOG", "SELECT")]
+    #[case::catalog("catalog", "USE CATALOG", "CREATE_MODEL_VERSION")]
+    #[case::schema("schema", "EXTERNAL USE SCHEMA", "USE_CATALOG")]
+    #[case::table("table", "SELECT", "USE_CATALOG")]
+    #[case::function("function", "EXECUTE", "APPLY_TAG")]
+    #[case::volume("volume", "READ VOLUME", "SELECT")]
+    #[case::registered_model("registered_model", "CREATE_MODEL_VERSION", "MODIFY")]
+    #[case::external_location("external_location", "READ_FILES", "CREATE_EXTERNAL_LOCATION")]
+    #[case::credential("CREDENTIAL", "CREATE_EXTERNAL_LOCATION", "EXTERNAL_USE_LOCATION")]
+    fn privileges_apply_by_securable_type(
+        #[case] securable_type: &str,
+        #[case] accepted: &str,
+        #[case] refused: &str,
+    ) {
+        assert_eq!(
+            parse_grantable(securable_type, accepted).unwrap(),
+            accepted.replace(' ', "_")
+        );
+        let message = reason(parse_grantable(securable_type, refused));
+        assert!(message.contains(refused), "{message}");
+        assert!(
+            message.contains(&securable_type.to_ascii_lowercase()),
+            "{message}"
+        );
+        // Ownership and unknown names stay refused as such.
+        for unknown in ["OWNER", "FLY"] {
+            let message = reason(parse_grantable(securable_type, unknown));
+            assert!(message.contains("unknown privilege"), "{message}");
+        }
+    }
+
+    /// The UI's table (`GRANTABLE_PRIVILEGES` in
+    /// node/unity-catalog-client/src/grants.ts) is generated from the server's.
+    #[test]
+    fn the_ui_table_is_the_servers() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(GRANTABLE_PRIVILEGES_JSON);
+        let expected = grantable_privileges_json();
+        if std::env::var_os("UPDATE_GRANTABLE_PRIVILEGES").is_some() {
+            std::fs::write(&path, &expected).unwrap();
+            return;
+        }
+        let actual = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            actual == expected,
+            "{GRANTABLE_PRIVILEGES_JSON} is out of date with GRANTABLE_PRIVILEGES; regenerate it \
+             with `UPDATE_GRANTABLE_PRIVILEGES=1 cargo test -p olai-uc-server --lib \
+             grants::tests::the_ui_table_is_the_servers`"
+        );
+        // And it is JSON.
+        let parsed: serde_json::Value = serde_json::from_str(&actual).unwrap();
+        assert_eq!(
+            parsed["privileges"].as_object().unwrap().len(),
+            GRANTABLE_PRIVILEGES.len()
+        );
     }
 }

@@ -91,7 +91,8 @@ Two entry points:
   `UnityCatalogFetchClient`, `CreateUnityCatalogClientOptions`.
 - **Helpers:** `parseUcError`, `objectFullName`.
 - **Grants vocabulary:** `GrantSecurableType`, `GRANTABLE_PRIVILEGES` (the
-  privileges each securable type takes), `normalizePrivilege` /
+  privileges each securable type takes, generated from the server's table into
+  `src/grantable-privileges.json`), `normalizePrivilege` /
   `displayPrivilege` (the server answers `USE CATALOG`, accepts `USE_CATALOG`
   too), `OWNER_PRIVILEGE`.
 - **Identity seam types:** `IdentityHost`, `PrincipalRef`, `PrincipalKind`,

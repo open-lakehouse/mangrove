@@ -1,0 +1,106 @@
+{
+  "@generated": "From GRANTABLE_PRIVILEGES in crates/server/src/grants.rs. Do not edit: regenerate with `UPDATE_GRANTABLE_PRIVILEGES=1 cargo test -p olai-uc-server --lib grants::tests::the_ui_table_is_the_servers`.",
+  "privileges": {
+    "metastore": [
+      "CREATE_CATALOG",
+      "CREATE_EXTERNAL_LOCATION",
+      "CREATE_STORAGE_CREDENTIAL",
+      "CREATE_SHARE",
+      "CREATE_RECIPIENT",
+      "CREATE_PROVIDER",
+      "USE_SHARE",
+      "USE_RECIPIENT",
+      "USE_PROVIDER",
+      "SET_SHARE_PERMISSION",
+      "READ_METADATA"
+    ],
+    "catalog": [
+      "ALL_PRIVILEGES",
+      "BROWSE",
+      "USE_CATALOG",
+      "CREATE_SCHEMA",
+      "USE_SCHEMA",
+      "CREATE_TABLE",
+      "CREATE_FUNCTION",
+      "CREATE_VOLUME",
+      "CREATE_MODEL",
+      "SELECT",
+      "MODIFY",
+      "EXECUTE",
+      "READ_VOLUME",
+      "WRITE_VOLUME",
+      "READ_METADATA",
+      "EXTERNAL_USE_SCHEMA",
+      "APPLY_TAG",
+      "MANAGE"
+    ],
+    "schema": [
+      "ALL_PRIVILEGES",
+      "USE_SCHEMA",
+      "CREATE_TABLE",
+      "CREATE_FUNCTION",
+      "CREATE_VOLUME",
+      "CREATE_MODEL",
+      "SELECT",
+      "MODIFY",
+      "EXECUTE",
+      "READ_VOLUME",
+      "WRITE_VOLUME",
+      "READ_METADATA",
+      "EXTERNAL_USE_SCHEMA",
+      "APPLY_TAG",
+      "MANAGE"
+    ],
+    "table": [
+      "ALL_PRIVILEGES",
+      "SELECT",
+      "MODIFY",
+      "READ_METADATA",
+      "APPLY_TAG",
+      "MANAGE"
+    ],
+    "function": [
+      "ALL_PRIVILEGES",
+      "EXECUTE",
+      "READ_METADATA",
+      "MANAGE"
+    ],
+    "volume": [
+      "ALL_PRIVILEGES",
+      "READ_VOLUME",
+      "WRITE_VOLUME",
+      "READ_METADATA",
+      "APPLY_TAG",
+      "MANAGE"
+    ],
+    "registered_model": [
+      "ALL_PRIVILEGES",
+      "EXECUTE",
+      "CREATE_MODEL_VERSION",
+      "READ_METADATA",
+      "APPLY_TAG",
+      "MANAGE"
+    ],
+    "external_location": [
+      "ALL_PRIVILEGES",
+      "BROWSE",
+      "READ_FILES",
+      "WRITE_FILES",
+      "CREATE_EXTERNAL_TABLE",
+      "CREATE_EXTERNAL_VOLUME",
+      "CREATE_MANAGED_STORAGE",
+      "EXTERNAL_USE_LOCATION",
+      "READ_METADATA",
+      "MANAGE"
+    ],
+    "credential": [
+      "ALL_PRIVILEGES",
+      "CREATE_EXTERNAL_LOCATION",
+      "CREATE_EXTERNAL_TABLE",
+      "READ_FILES",
+      "WRITE_FILES",
+      "READ_METADATA",
+      "MANAGE"
+    ]
+  }
+}

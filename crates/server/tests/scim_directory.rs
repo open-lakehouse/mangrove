@@ -143,6 +143,37 @@ async fn grants_name_users_found_through_scim() {
             "message": "unknown principal 'nobody@example.com'",
         })
     );
+
+    // A privilege that doesn't apply to the securable is rejected, the reply
+    // says which, and the request's other privilege isn't granted either.
+    let (status, body) = call(
+        &app,
+        "PATCH",
+        "/api/2.1/unity-catalog/permissions/catalog/main",
+        Some(
+            json!({ "changes": [{ "principal": bob, "add": ["SELECT", "CREATE MODEL VERSION"] }] }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "errorCode": "INVALID_PARAMETER_VALUE",
+            "message": "privilege 'CREATE_MODEL_VERSION' does not apply to securable type 'catalog'",
+        })
+    );
+    let (_, grants) = call(
+        &app,
+        "GET",
+        "/api/2.1/unity-catalog/permissions/catalog/main",
+        None,
+    )
+    .await;
+    assert_eq!(
+        grants["privilege_assignments"],
+        json!([{ "principal": "bob@example.com", "privileges": ["USE CATALOG"] }])
+    );
 }
 
 #[tokio::test]

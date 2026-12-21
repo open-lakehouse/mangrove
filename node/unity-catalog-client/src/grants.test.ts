@@ -30,3 +30,31 @@ test("containers carry the privileges of what they contain", () => {
   expect(GRANTABLE_PRIVILEGES.schema).toContain("READ_VOLUME");
   expect(GRANTABLE_PRIVILEGES.table).not.toContain("USE_SCHEMA");
 });
+
+test("every securable type has its privileges, as Databricks applies them", () => {
+  const types = [
+    "metastore",
+    "catalog",
+    "schema",
+    "table",
+    "function",
+    "volume",
+    "registered_model",
+    "external_location",
+    "credential",
+  ];
+  expect(Object.keys(GRANTABLE_PRIVILEGES).sort()).toEqual(types.sort());
+  // CREATE MODEL VERSION is granted on a registered model only.
+  expect(GRANTABLE_PRIVILEGES.registered_model).toContain(
+    "CREATE_MODEL_VERSION",
+  );
+  expect(GRANTABLE_PRIVILEGES.schema).not.toContain("CREATE_MODEL_VERSION");
+  expect(GRANTABLE_PRIVILEGES.catalog).not.toContain("CREATE_MODEL_VERSION");
+  // READ METADATA applies to every securable type.
+  for (const privileges of Object.values(GRANTABLE_PRIVILEGES)) {
+    expect(privileges).toContain("READ_METADATA");
+  }
+  // The metastore takes neither ALL PRIVILEGES nor MANAGE.
+  expect(GRANTABLE_PRIVILEGES.metastore).not.toContain("ALL_PRIVILEGES");
+  expect(GRANTABLE_PRIVILEGES.metastore).not.toContain("MANAGE");
+});

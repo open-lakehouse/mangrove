@@ -22,15 +22,20 @@ use unitycatalog_common::models::credentials::v1::{
     AwsIamRoleConfig, CreateCredentialRequest, Purpose,
 };
 use unitycatalog_common::models::external_locations::v1::CreateExternalLocationRequest;
+use unitycatalog_common::models::functions::v1::{
+    CreateFunction, CreateFunctionRequest, ParameterStyle, RoutineBody, SecurityType, SqlDataAccess,
+};
 use unitycatalog_common::models::grants::v1::{
     GetGrantsRequest, GrantChange as ApiChange, UpdateGrantsRequest,
 };
+use unitycatalog_common::models::registered_models::v1::CreateRegisteredModelRequest;
 use unitycatalog_common::models::schemas::v1::{CreateSchemaRequest, DeleteSchemaRequest};
 use unitycatalog_common::models::tables::v1::{
     CreateTableRequest, DataSourceFormat, DeleteTableRequest, GetTableRequest, ListTablesRequest,
     TableType,
 };
 use unitycatalog_common::models::temporary_credentials::v1::*;
+use unitycatalog_common::models::volumes::v1::{CreateVolumeRequest, VolumeType};
 use unitycatalog_common::services::encryption::{EnvelopeEncryptor, LocalKeyProvider};
 use unitycatalog_delta_api::backend::{CredentialAccess, TableRef};
 use unitycatalog_delta_api::{DeltaAction, DeltaBackend, DeltaBackendError};
@@ -38,8 +43,8 @@ use unitycatalog_delta_api::{DeltaAction, DeltaBackend, DeltaBackendError};
 use super::*;
 use crate::Error;
 use crate::api::{
-    CatalogHandler, CredentialHandler, ExternalLocationHandler, GrantHandler, SchemaHandler,
-    TableHandler, TemporaryCredentialHandler,
+    CatalogHandler, CredentialHandler, ExternalLocationHandler, FunctionHandler, GrantHandler,
+    RegisteredModelHandler, SchemaHandler, TableHandler, TemporaryCredentialHandler, VolumeHandler,
 };
 use crate::grants::{Grants, IdentityDirectory, OWNER};
 use crate::memory::InMemoryResourceStore;
@@ -777,6 +782,221 @@ async fn only_known_privileges_are_granted(#[case] privilege: &str) {
         matches!(result, Err(Error::InvalidArgument(_))),
         "{result:?}"
     );
+}
+
+/// Volume `cat.sch.vol`, registered model `cat.sch.mdl` and function
+/// `cat.sch.fn`, created by `admin`.
+async fn seed_volume_model_and_function(h: &ServerHandler<RequestContext>) {
+    h.create_volume(
+        CreateVolumeRequest {
+            catalog_name: "cat".into(),
+            schema_name: "sch".into(),
+            name: "vol".into(),
+            volume_type: VolumeType::Managed.into(),
+            ..Default::default()
+        },
+        user("admin"),
+    )
+    .await
+    .unwrap();
+    h.create_registered_model(
+        CreateRegisteredModelRequest {
+            catalog_name: "cat".into(),
+            schema_name: "sch".into(),
+            name: "mdl".into(),
+            ..Default::default()
+        },
+        user("admin"),
+    )
+    .await
+    .unwrap();
+    h.create_function(
+        CreateFunctionRequest {
+            function_info: CreateFunction::new(
+                "fn",
+                "cat",
+                "sch",
+                "INT",
+                "INT",
+                ParameterStyle::S,
+                true,
+                SqlDataAccess::ContainsSql,
+                true,
+                SecurityType::Definer,
+                RoutineBody::Sql,
+            )
+            .with_routine_definition("SELECT 42".to_string())
+            .into(),
+            ..Default::default()
+        },
+        user("admin"),
+    )
+    .await
+    .unwrap();
+}
+
+/// The privileges `nobody` holds on a securable, through the grants API.
+async fn privileges_of_nobody(
+    h: &ServerHandler<RequestContext>,
+    securable_type: &str,
+    full_name: &str,
+) -> Vec<String> {
+    h.get_grants(
+        GetGrantsRequest {
+            securable_type: securable_type.into(),
+            full_name: full_name.into(),
+            principal: Some("nobody".into()),
+            ..Default::default()
+        },
+        user("admin"),
+    )
+    .await
+    .unwrap()
+    .privilege_assignments
+    .into_iter()
+    .flat_map(|a| a.privileges)
+    .collect()
+}
+
+#[rstest]
+#[case::metastore("metastore", "", "CREATE CATALOG", "SELECT")]
+#[case::catalog("catalog", "cat", "USE CATALOG", "CREATE_MODEL_VERSION")]
+#[case::schema("schema", "cat.sch", "USE_SCHEMA", "USE_CATALOG")]
+#[case::table("table", "cat.sch.t", "SELECT", "USE_CATALOG")]
+#[case::function("function", "cat.sch.fn", "EXECUTE", "USE_CATALOG")]
+#[case::volume("volume", "cat.sch.vol", "READ_VOLUME", "SELECT")]
+#[case::registered_model("registered_model", "cat.sch.mdl", "EXECUTE", "MODIFY")]
+#[case::external_location("external_location", "local", "READ_FILES", "USE_SCHEMA")]
+#[case::credential("credential", "cred", "CREATE_EXTERNAL_LOCATION", "SELECT")]
+#[tokio::test]
+async fn only_applicable_privileges_are_granted(
+    #[case] securable_type: &str,
+    #[case] full_name: &str,
+    #[case] accepted: &str,
+    #[case] refused: &str,
+) {
+    let (h, _, _) = world().await;
+    seed_volume_model_and_function(&h).await;
+    let result = h
+        .update_grants(
+            update_grants(
+                securable_type,
+                full_name,
+                vec![change("nobody", &[refused], &[])],
+            ),
+            user("admin"),
+        )
+        .await;
+    let Err(Error::InvalidArgument(message)) = result else {
+        panic!("{result:?}");
+    };
+    assert!(message.contains(refused), "{message}");
+    assert!(message.contains(securable_type), "{message}");
+    assert!(
+        privileges_of_nobody(&h, securable_type, full_name)
+            .await
+            .is_empty()
+    );
+    // A revoke of it is not checked against the table: revoking one not
+    // held changes nothing.
+    h.update_grants(
+        update_grants(
+            securable_type,
+            full_name,
+            vec![change("nobody", &[], &[refused])],
+        ),
+        user("admin"),
+    )
+    .await
+    .unwrap();
+    assert!(
+        privileges_of_nobody(&h, securable_type, full_name)
+            .await
+            .is_empty()
+    );
+
+    h.update_grants(
+        update_grants(
+            securable_type,
+            full_name,
+            vec![change("nobody", &[accepted], &[])],
+        ),
+        user("admin"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        privileges_of_nobody(&h, securable_type, full_name).await,
+        [accepted.replace('_', " ")]
+    );
+}
+
+#[rstest]
+// The bad privilege in another principal's change.
+#[case::other_change(vec![
+    change("nobody", &["SELECT"], &[]),
+    change("writer", &["USE_CATALOG"], &[]),
+])]
+// In the same change.
+#[case::same_change(vec![change("nobody", &["SELECT", "USE_CATALOG"], &[])])]
+// Beside a revoke of a privilege held.
+#[case::beside_a_revoke(vec![change("table_reader", &["USE_CATALOG"], &["SELECT"])])]
+#[tokio::test]
+async fn a_request_with_an_inapplicable_privilege_applies_nothing(#[case] changes: Vec<ApiChange>) {
+    let (h, store, _) = world().await;
+    let before = store.list(&uc("Table", "cat.sch.t")).await.unwrap();
+    let result = h
+        .update_grants(update_grants("table", "cat.sch.t", changes), user("admin"))
+        .await;
+    assert!(
+        matches!(&result, Err(Error::InvalidArgument(m)) if m.contains("table")),
+        "{result:?}"
+    );
+    assert_eq!(store.list(&uc("Table", "cat.sch.t")).await.unwrap(), before);
+}
+
+/// A grant the table doesn't list, stored before the server checked
+/// applicability, can still be revoked; an unknown privilege can't.
+#[tokio::test]
+async fn an_inapplicable_stored_grant_can_be_revoked() {
+    let (h, store, _) = world().await;
+    grant(
+        &store,
+        Subject::user("nobody"),
+        uc("Catalog", "cat"),
+        &["CREATE_MODEL_VERSION", "USE_CATALOG"],
+    )
+    .await;
+    assert_eq!(
+        privileges_of_nobody(&h, "catalog", "cat").await,
+        ["CREATE MODEL VERSION", "USE CATALOG"]
+    );
+    h.update_grants(
+        update_grants(
+            "catalog",
+            "cat",
+            vec![change("nobody", &[], &["CREATE MODEL VERSION"])],
+        ),
+        user("admin"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        privileges_of_nobody(&h, "catalog", "cat").await,
+        ["USE CATALOG"]
+    );
+    for unknown in ["FLY", "OWNER"] {
+        let result = h
+            .update_grants(
+                update_grants("catalog", "cat", vec![change("nobody", &[], &[unknown])]),
+                user("admin"),
+            )
+            .await;
+        assert!(
+            matches!(&result, Err(Error::InvalidArgument(m)) if m.contains("unknown privilege")),
+            "{result:?}"
+        );
+    }
 }
 
 #[tokio::test]
