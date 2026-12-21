@@ -9,6 +9,7 @@
       "!**/storybook-static/**/*",
       "!**/node_modules/**/*",
       "!**/unity-catalog-client/src/uc-api.d.ts",
+      "!**/unity-catalog-client/src/grantable-privileges.json",
       "!**/unity-catalog-ui/src/forms/schemas/**/*",
       "!**/query-runner/src/gen/**/*",
       "!**/files-connect/src/gen/**/*"

@@ -12,7 +12,7 @@ use olai_auth::grants::{Grant, GrantChange, Subject};
 use unitycatalog_common::models::grants::v1::*;
 
 use super::RequestContext;
-use crate::grants::{OWNER, grant_error, grants_securable, oss_privilege, parse_privilege};
+use crate::grants::{OWNER, grant_error, grants_securable, oss_privilege, parse_grantable};
 use crate::policy::{Facts, Operation, Policy, Securable, ident_of};
 use crate::services::ServerHandler;
 use crate::store::ResourceStoreReader;
@@ -127,6 +127,8 @@ impl GrantHandler<RequestContext> for ServerHandler<RequestContext> {
             )
             .await?;
         let object = crate::grants::object_of(&securable)?;
+        // Every privilege of every change must apply to the securable before
+        // any is applied: a rejected request changes nothing.
         let mut changes = Vec::with_capacity(request.changes.len());
         for change in &request.changes {
             let subject = self
@@ -135,7 +137,10 @@ impl GrantHandler<RequestContext> for ServerHandler<RequestContext> {
                 .resolve(&change.principal)
                 .await?;
             let parse = |privileges: &[String]| -> Result<Vec<String>> {
-                privileges.iter().map(|p| parse_privilege(p)).collect()
+                privileges
+                    .iter()
+                    .map(|p| parse_grantable(&request.securable_type, p))
+                    .collect()
             };
             changes.push(GrantChange {
                 subject,
