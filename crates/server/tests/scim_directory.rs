@@ -127,14 +127,22 @@ async fn grants_name_users_found_through_scim() {
         json!([{ "principal": "bob@example.com", "privileges": ["USE CATALOG"] }])
     );
 
-    let (status, _) = call(
+    // An unknown principal is rejected, and the reply says why.
+    let (status, body) = call(
         &app,
         "PATCH",
         "/api/2.1/unity-catalog/permissions/catalog/main",
         Some(json!({ "changes": [{ "principal": "nobody@example.com", "add": ["SELECT"] }] })),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "errorCode": "INVALID_PARAMETER_VALUE",
+            "message": "unknown principal 'nobody@example.com'",
+        })
+    );
 }
 
 #[tokio::test]

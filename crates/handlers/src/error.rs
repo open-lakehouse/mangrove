@@ -148,7 +148,7 @@ mod response {
     use axum::extract::Json;
     use axum::http::StatusCode;
     use axum::response::{IntoResponse, Response};
-    use tracing::error;
+    use tracing::{error, warn};
     use unitycatalog_common::ErrorResponse;
 
     use super::Error;
@@ -166,27 +166,23 @@ mod response {
     impl IntoResponse for Error {
         fn into_response(self) -> Response {
             let error_code = self.error_code().to_string();
-            let (status, message) = match self {
+            // An argument error's reason describes the request, so it is returned
+            // to the client; every other error keeps a fixed message, so no
+            // server-side detail leaks.
+            let (status, message) = match &self {
                 Error::Common { source } => {
                     let (status, message) = source.response_parts();
                     // A failed precondition names the missing server setup; it is
                     // meant for the client, unlike the other common messages.
                     let message = match source {
                         unitycatalog_common::Error::FailedPrecondition(detail) => detail,
-                        _ => message.to_string(),
+                        _ => message,
                     };
-                    return (
-                        status,
-                        Json(ErrorResponse {
-                            error_code,
-                            message,
-                        }),
-                    )
-                        .into_response();
+                    (status, message)
                 }
                 // EXTERNAL ERRORS
                 #[cfg(feature = "object-store")]
-                Error::ObjectStore { source } => match &source {
+                Error::ObjectStore { source } => match source {
                     object_store::Error::NotFound { .. } => (
                         StatusCode::NOT_FOUND,
                         "The requested resource does not exist.",
@@ -249,8 +245,8 @@ mod response {
                     "The request is unauthenticated. The bearer token is missing or incorrect.",
                 ),
                 Error::InvalidArgument(message) => {
-                    error!("Invalid argument: {}", message);
-                    INVALID_ARGUMENT
+                    warn!("Invalid argument: {}", message);
+                    (StatusCode::BAD_REQUEST, message.as_str())
                 }
                 Error::InvalidIdentifier(e) => {
                     error!("Invalid identifier: {}", e);
@@ -286,8 +282,8 @@ mod response {
                         (StatusCode::CONFLICT, "The resource already exists.")
                     }
                     olai_store::Error::InvalidArgument(msg) => {
-                        error!("Invalid argument: {}", msg);
-                        INVALID_ARGUMENT
+                        warn!("Invalid argument: {}", msg);
+                        (StatusCode::BAD_REQUEST, msg.as_str())
                     }
                     _ => {
                         error!("Resource store error: {}", source);
@@ -333,6 +329,83 @@ mod tests {
             Error::schema_does_not_exist("cat.sch"),
         ] {
             assert_eq!(err.into_response().status(), StatusCode::NOT_FOUND);
+        }
+    }
+
+    /// The status and the `{ error_code, message }` body `err` replies with.
+    #[cfg(feature = "axum")]
+    async fn reply(err: Error) -> (axum::http::StatusCode, serde_json::Value) {
+        use axum::response::IntoResponse;
+
+        let response = err.into_response();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[cfg(feature = "axum")]
+    #[tokio::test]
+    async fn invalid_argument_returns_its_reason() {
+        use axum::http::StatusCode;
+
+        let common = unitycatalog_common::Error::invalid_argument("storage root must be a URL");
+        for (err, reason) in [
+            (
+                Error::invalid_argument("unknown principal 'x'"),
+                "unknown principal 'x'",
+            ),
+            (Error::from(common), "storage root must be a URL"),
+        ] {
+            let (status, body) = reply(err).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                body,
+                serde_json::json!({ "errorCode": "INVALID_PARAMETER_VALUE", "message": reason })
+            );
+        }
+    }
+
+    #[cfg(feature = "axum")]
+    #[tokio::test]
+    async fn other_errors_keep_their_generic_message() {
+        use axum::http::StatusCode;
+
+        let internal = "The request is not handled correctly due to a server error.";
+        let common = unitycatalog_common::Error::generic("pool at 10.0.0.1 exhausted");
+        for (err, status, code, message) in [
+            (
+                Error::generic("connection to db.internal refused"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                internal,
+            ),
+            (
+                Error::from(common),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                internal,
+            ),
+            (
+                Error::InvalidIdentifier(uuid::Uuid::parse_str("nope").unwrap_err()),
+                StatusCode::BAD_REQUEST,
+                "INVALID_PARAMETER_VALUE",
+                "Invalid argument provided in the request.",
+            ),
+            (
+                Error::CommitVersionConflict("version 7 held by writer-42".into()),
+                StatusCode::CONFLICT,
+                "COMMIT_VERSION_CONFLICT",
+                "The commit version was already accepted by another writer.",
+            ),
+        ] {
+            let (got, body) = reply(err).await;
+            assert_eq!(got, status);
+            assert_eq!(
+                body,
+                serde_json::json!({ "errorCode": code, "message": message })
+            );
         }
     }
 }

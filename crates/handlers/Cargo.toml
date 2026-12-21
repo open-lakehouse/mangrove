@@ -45,6 +45,10 @@ olai-store = { workspace = true, optional = true }
 # (feature `olai-auth`), carried on `RequestContext`.
 olai-auth = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Reads response bodies in the `IntoResponse` tests.
+tokio = { workspace = true, features = ["macros", "rt"] }
+
 [features]
 default = ["all-resources"]
 
