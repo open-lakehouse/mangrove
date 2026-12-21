@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.9](https://github.com/open-lakehouse/mangrove/compare/uc-app-v0.0.8...uc-app-v0.0.9) - 2026-12-21
+
+### Fixed
+
+- reject privileges that don't apply to the securable (#401)
+
 ## [0.0.8](https://github.com/open-lakehouse/mangrove/compare/uc-app-v0.0.7...uc-app-v0.0.8) - 2026-11-16
 
 ### Added
