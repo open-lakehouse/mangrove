@@ -107,13 +107,17 @@ impl Error {
 
 #[cfg(feature = "axum")]
 impl Error {
-    /// Maps this error to an HTTP status and a static client-facing message.
+    /// Maps this error to an HTTP status and a client-facing message.
     ///
     /// Shared by downstream `IntoResponse` impls (e.g. the server) so the
     /// status/message table for common variants lives in one place. Callers
     /// remain responsible for composing the `error_code` and wrapping the result
     /// in their own `ErrorResponse` body.
-    pub fn response_parts(&self) -> (http::StatusCode, &'static str) {
+    ///
+    /// An [`Error::InvalidArgument`] returns its own reason: it describes the
+    /// request, so the client may see it. Every other variant returns a fixed
+    /// message, so no server-side detail leaks; the detail is only logged.
+    pub fn response_parts(&self) -> (http::StatusCode, &str) {
         use http::StatusCode;
 
         const INTERNAL: &str = "The request is not handled correctly due to a server error.";
@@ -138,8 +142,8 @@ impl Error {
                 (StatusCode::BAD_REQUEST, FAILED_PRECONDITION)
             }
             Error::InvalidArgument(msg) => {
-                tracing::error!("Invalid argument: {msg}");
-                (StatusCode::BAD_REQUEST, INVALID)
+                tracing::warn!("Invalid argument: {msg}");
+                (StatusCode::BAD_REQUEST, msg)
             }
             Error::InvalidIdentifier(e) => {
                 tracing::error!("Invalid identifier: {e}");
@@ -168,6 +172,48 @@ impl Error {
                 tracing::error!("Resource store error: {e}");
                 (StatusCode::INTERNAL_SERVER_ERROR, INTERNAL)
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "axum"))]
+mod tests {
+    use http::StatusCode;
+
+    use super::Error;
+
+    #[test]
+    fn invalid_argument_returns_its_reason() {
+        let err = Error::invalid_argument("unknown principal 'x'");
+        let (status, message) = err.response_parts();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(message, "unknown principal 'x'");
+    }
+
+    #[test]
+    fn other_errors_keep_their_generic_message() {
+        let internal = "The request is not handled correctly due to a server error.";
+        let invalid = "Invalid argument provided in the request.";
+        for (err, status, expected) in [
+            (
+                Error::generic("db at 10.0.0.1 down"),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                internal,
+            ),
+            (
+                Error::InvalidTableLocation("s3://secret-bucket/x".into()),
+                StatusCode::BAD_REQUEST,
+                invalid,
+            ),
+            (
+                Error::unauthenticated("token for alice expired"),
+                StatusCode::UNAUTHORIZED,
+                "The request could not be authenticated.",
+            ),
+        ] {
+            let (got_status, message) = err.response_parts();
+            assert_eq!(got_status, status, "{err:?}");
+            assert_eq!(message, expected, "{err:?}");
         }
     }
 }

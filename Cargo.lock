@@ -3626,6 +3626,7 @@ dependencies = [
  "olai-uc-common",
  "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
  "uuid",
 ]
