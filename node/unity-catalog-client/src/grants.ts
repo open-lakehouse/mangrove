@@ -39,9 +39,10 @@ export function displayPrivilege(raw: string): string {
  *  the objects it contains (granting SELECT on a schema covers its tables).
  *
  *  The server's table (`GRANTABLE_PRIVILEGES` in crates/server/src/grants.rs)
- *  is the source of truth: the grants API refuses a privilege it doesn't list
- *  for the securable's type, and `grantable-privileges.json` is generated from
- *  it (a Rust test fails while the JSON is out of date). */
+ *  is the source of truth: the grants API refuses to grant a privilege it
+ *  doesn't list for the securable's type (revoking one is allowed, so older
+ *  grants can still be removed), and `grantable-privileges.json` is generated
+ *  from it (a Rust test fails while the JSON is out of date). */
 export const GRANTABLE_PRIVILEGES: Record<
   GrantSecurableType,
   readonly string[]

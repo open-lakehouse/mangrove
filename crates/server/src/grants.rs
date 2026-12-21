@@ -16,8 +16,9 @@
 //! Privileges are the canonical names of the grants API's
 //! [`Privilege`] enum
 //! (`USE_CATALOG`); the API accepts the OSS spelling with spaces too
-//! (`USE CATALOG`) and answers with it. A privilege must apply to the type of
-//! the securable it is granted on or revoked from ([`GRANTABLE_PRIVILEGES`]).
+//! (`USE CATALOG`) and answers with it. A privilege granted must apply to the
+//! type of the securable ([`GRANTABLE_PRIVILEGES`]); one revoked need only be
+//! known, so a grant stored before that check can still be revoked.
 
 use std::sync::Arc;
 
@@ -329,12 +330,13 @@ pub fn grants_securable(securable_type: &str, full_name: &str) -> Result<Securab
 ///
 /// Privileges inherit down the hierarchy, so a container lists its own
 /// privileges plus those of the objects it contains: `SELECT` on a schema covers
-/// its tables. The metastore's privileges don't inherit and it takes no `ALL
-/// PRIVILEGES` or `MANAGE`. A `credential` takes a storage credential's
-/// privileges.
+/// its tables. The metastore's privileges don't inherit, except `READ_METADATA`,
+/// which reaches every object in the metastore; it takes no `ALL PRIVILEGES` or
+/// `MANAGE`. A `credential` takes a storage credential's privileges.
 ///
-/// The single source of truth: the grants API refuses a privilege that isn't
-/// listed for the securable's type, and the UI's `GRANTABLE_PRIVILEGES` is
+/// The single source of truth: the grants API refuses to grant a privilege that
+/// isn't listed for the securable's type (a revoke isn't checked against it),
+/// and the UI's `GRANTABLE_PRIVILEGES` is
 /// generated from this table (see [`GRANTABLE_PRIVILEGES_JSON`]).
 pub const GRANTABLE_PRIVILEGES: &[(&str, &[Privilege])] = {
     use Privilege::*;
