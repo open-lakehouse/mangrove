@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.14](https://github.com/open-lakehouse/mangrove/compare/olai-uc-common-v0.0.13...olai-uc-common-v0.0.14) - 2026-12-21
+
+### Fixed
+
+- return InvalidArgument's reason to clients (#400)
+
 ## [0.0.12](https://github.com/open-lakehouse/mangrove/compare/olai-uc-common-v0.0.11...olai-uc-common-v0.0.12) - 2026-11-24
 
 ### Added

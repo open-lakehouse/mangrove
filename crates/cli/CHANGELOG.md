@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.5](https://github.com/open-lakehouse/mangrove/compare/olai-uc-cli-v0.0.4...olai-uc-cli-v0.0.5) - 2026-12-21
+
+### Added
+
+- *(handlers)* [**breaking**] add CatalogDoesNotExist and SchemaDoesNotExist errors (#396)
+
+### Fixed
+
+- reject privileges that don't apply to the securable (#401)
+
 ## [0.0.3](https://github.com/open-lakehouse/mangrove/compare/olai-uc-cli-v0.0.2...olai-uc-cli-v0.0.3) - 2026-11-16
 
 ### Fixed
